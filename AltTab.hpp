@@ -14,6 +14,7 @@
 
 namespace Render {
     class ITexture;
+    class CRenderContext;
 }
 
 namespace AltTab {
@@ -56,26 +57,40 @@ namespace AltTab {
         Workspace::WorkspaceIDContainer  selectedWorkspaceId() const;
         std::string                      selectedAddress() const;
 
-        void onRender(PHLMONITOR monitor);
+        void onRender(PHLMONITOR monitor, Render::CRenderContext& ctx);
+        // Full monitor (open/close / dim). Prefer damagePanel for selection updates.
         void damage();
+        void damagePanel();
+
+        // Monitor-local logical panel box (updated each render); empty until first frame.
+        const CBox& panelBox() const { return m_panelBox; }
+        // True until the first overlay draw while open — forces full pass damage
+        // so a NEEDS_FRAME with an empty damage ring still paints the overlay.
+        bool needsOpeningFullDamage() const { return m_open && m_openingFullDamage; }
+        void markOpeningPainted() { m_openingFullDamage = false; }
 
         const std::vector<SEntry>& entries() const;
 
       private:
         void rebuildList();
         void ensureIconsAndTitles();
-        void scheduleRedraw();
+        void scheduleRedraw(); // panel-only damage
+        void scheduleRedrawFull();
 
         bool                   m_open = false;
+        bool                   m_openingFullDamage = false;
         size_t                 m_selected = 0;
         std::vector<SEntry>    m_entries;
         PHLMONITORREF          m_monitor;
+        CBox                   m_panelBox;
         SP<Event::CEventBus::CCustomEvent> m_precommit;
 
         CHyprSignalListener    m_renderHook;
         CHyprSignalListener    m_mouseMoveHook;
         CHyprSignalListener    m_mouseButtonHook;
+        CHyprSignalListener    m_mouseAxisHook;
         CHyprSignalListener    m_keyboardHook;
+        CHyprSignalListener    m_openFlashHook; // one-shot re-damage after open
     };
 
     CManager& manager();

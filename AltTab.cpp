@@ -56,12 +56,14 @@ namespace AltTab {
             const auto mon = m_monitor.lock();
             if (!mon || ev.monitor != mon)
                 return;
-            onRender(mon);
+            onRender(mon, ev.context->get());
         });
 
-        m_mouseMoveHook = Event::bus()->m_events.input.mouse.move.listen([this](Vector2D, Event::SCallbackInfo&) {
+        m_mouseMoveHook = Event::bus()->m_events.input.mouse.move.listen([this](Vector2D, Event::SCallbackInfo& info) {
             if (!m_open)
                 return;
+            // Modal: stop client pointer / follow_mouse while the switcher is up.
+            info.cancelled = true;
             const auto mon = m_monitor.lock();
             if (!mon)
                 return;
@@ -74,31 +76,52 @@ namespace AltTab {
         m_mouseButtonHook = Event::bus()->m_events.input.mouse.button.listen([this](IPointer::SButtonEvent event, Event::SCallbackInfo& info) {
             if (!m_open || event.state != WL_POINTER_BUTTON_STATE_PRESSED)
                 return;
+            info.cancelled = true;
             const auto mon = m_monitor.lock();
             if (!mon)
                 return;
             const auto cursor = g_pInputManager->getMouseCoordsInternal();
             const Vector2D local = cursor - mon->m_position;
-            if (clickAt(local)) {
-                info.cancelled = true;
-            }
+            if (!clickAt(local))
+                cancel();
+        });
+
+        m_mouseAxisHook = Event::bus()->m_events.input.mouse.axis.listen([this](IPointer::SAxisEvent, Event::SCallbackInfo& info) {
+            if (!m_open)
+                return;
+            info.cancelled = true;
         });
 
         m_keyboardHook = Event::bus()->m_events.input.keyboard.key.listen([this](IKeyboard::SKeyEvent event, Event::SCallbackInfo& info) {
+            // EventBus runs *before* keybinds: cancel + handle here so Lua binds don't double-fire
+            // and open/cycle share one path (press, not release).
+            if (event.state == WL_KEYBOARD_KEY_STATE_PRESSED && event.keycode == KEY_TAB && g_pInputManager) {
+                const auto mods = g_pInputManager->getModsFromAllKBs();
+                if (mods & Input::HL_MODIFIER_ALT) {
+                    info.cancelled = true;
+                    if (!m_open)
+                        open();
+                    else if (mods & Input::HL_MODIFIER_SHIFT)
+                        prev();
+                    else
+                        next();
+                    return;
+                }
+            }
+
             if (!m_open)
                 return;
 
+            info.cancelled = true;
+
             if (event.state == WL_KEYBOARD_KEY_STATE_PRESSED && event.keycode == KEY_ESC) {
                 cancel();
-                info.cancelled = true;
                 return;
             }
 
             // Alt release confirms selection (macOS-style).
-            if (event.state == WL_KEYBOARD_KEY_STATE_RELEASED && (event.keycode == KEY_LEFTALT || event.keycode == KEY_RIGHTALT)) {
+            if (event.state == WL_KEYBOARD_KEY_STATE_RELEASED && (event.keycode == KEY_LEFTALT || event.keycode == KEY_RIGHTALT))
                 commit();
-                info.cancelled = true;
-            }
         });
     }
 
@@ -107,7 +130,9 @@ namespace AltTab {
         m_renderHook.reset();
         m_mouseMoveHook.reset();
         m_mouseButtonHook.reset();
+        m_mouseAxisHook.reset();
         m_keyboardHook.reset();
+        m_openFlashHook.reset();
         m_entries.clear();
     }
 
@@ -150,18 +175,23 @@ namespace AltTab {
             return;
 
         // Start on the second-most-recent (typical Alt+Tab), or first if only one.
-        m_selected = m_entries.size() > 1 ? 1 : 0;
-        m_open     = true;
-        scheduleRedraw();
+        m_selected           = m_entries.size() > 1 ? 1 : 0;
+        m_panelBox           = {};
+        m_openingFullDamage  = true;
+        m_open               = true;
+        scheduleRedrawFull();
     }
 
     void CManager::close(bool /*commit*/) {
         if (!m_open)
             return;
-        m_open = false;
-        damage();
+        m_open              = false;
+        m_openingFullDamage = false;
+        m_openFlashHook.reset();
+        scheduleRedrawFull();
         m_entries.clear();
         m_selected = 0;
+        m_panelBox = {};
     }
 
     void CManager::next() {
@@ -211,9 +241,14 @@ namespace AltTab {
         if (!w)
             return;
 
-        // Let Lua (GridOverview.prepareSlideTo) run before focus changes workspace.
+        // Grid-aware slide: event for Lua listeners + direct eval so it still works after
+        // plugin hot-reload (hl.on("hypralttabprecommit") often never re-binds).
         if (m_precommit)
             (void)m_precommit->emit({sc<int>(wsId)});
+        if (wsId != 0) {
+            HyprlandAPI::invokeHyprctlCommand(
+                "eval", std::format("if GridOverview and GridOverview.prepareSlideTo then GridOverview.prepareSlideTo({}) end", wsId));
+        }
 
         Desktop::focusState()->fullWindowFocus(w, Desktop::FOCUS_REASON_KEYBIND);
     }
@@ -277,20 +312,54 @@ namespace AltTab {
     }
 
     void CManager::scheduleRedraw() {
-        damage();
+        damagePanel();
         if (const auto mon = m_monitor.lock())
             mon->scheduleFrame(Aquamarine::IOutput::AQ_SCHEDULE_DAMAGE);
     }
 
+    void CManager::scheduleRedrawFull() {
+        damage();
+        const auto mon = m_monitor.lock();
+        if (!mon)
+            return;
+        // AQ_SCHEDULE_DAMAGE alone can be skipped under VFR when the damage ring
+        // reports no *new* region (common right after a full-screen frame). NEEDS_FRAME
+        // forces the first overlay paint so the panel shows on the opening Tab.
+        mon->scheduleFrame(Aquamarine::IOutput::AQ_SCHEDULE_NEEDS_FRAME);
+        mon->scheduleFrame(Aquamarine::IOutput::AQ_SCHEDULE_DAMAGE);
+    }
+
     void CManager::damage() {
-        if (const auto mon = m_monitor.lock())
-            g_pHyprRenderer->damageMonitor(mon);
+        const auto mon = m_monitor.lock();
+        if (!mon)
+            return;
+        // Prefer an explicit monitor box: damageMonitor's INT16_MAX sentinel sometimes
+        // fails to dirty the ring when it is already "full".
+        g_pHyprRenderer->damageBox(CBox{mon->m_position, mon->m_size});
+        g_pHyprRenderer->damageMonitor(mon);
+    }
+
+    void CManager::damagePanel() {
+        const auto mon = m_monitor.lock();
+        if (!mon)
+            return;
+        if (m_panelBox.empty()) {
+            damage();
+            return;
+        }
+        // damageBox expects global layout coords. Expand a bit for borders / live blur bleed.
+        CBox box = m_panelBox.copy().translate(mon->m_position).expand(48);
+        g_pHyprRenderer->damageBox(box);
     }
 
     void CManager::ensureIconsAndTitles() {
-        const auto theme = Config::iconTheme();
-        const int  titleW = Config::titleMaxWidth();
+        const auto theme    = Config::iconTheme();
         const auto titleCol = Config::titleColor();
+        // renderText sizes are framebuffer pixels — multiply by monitor scale (HiDPI), else glyphs
+        // look soft next to scale-correct icons.
+        const float scale   = m_monitor ? std::max(0.01F, sc<float>(m_monitor->m_scale)) : 1.F;
+        const int   titlePt = std::max(1, sc<int>(std::lround(13.0 * scale)));
+        const int   titleW  = std::max(1, sc<int>(std::lround(Config::titleMaxWidth() * scale)));
 
         for (auto& e : m_entries) {
             if (!entryValid(e))
@@ -298,11 +367,11 @@ namespace AltTab {
             if (Config::showIcons() && !e.icon)
                 e.icon = AltTabIcons::iconForAppID(e.appID, theme);
             if (Config::showTitles() && !e.titleTex && !e.title.empty())
-                e.titleTex = g_pHyprRenderer->renderText(e.title, titleCol, 13, false, "", titleW, 500);
+                e.titleTex = g_pHyprRenderer->renderText(e.title, titleCol, titlePt, false, "", titleW, 600);
         }
     }
 
-    void CManager::onRender(PHLMONITOR monitor) {
+    void CManager::onRender(PHLMONITOR monitor, Render::CRenderContext& ctx) {
         if (!m_open || !monitor)
             return;
 
@@ -330,14 +399,16 @@ namespace AltTab {
         const int  panelH   = padding * 2 + slotH;
         const double panelX = (monitor->m_size.x - panelW) * 0.5;
         const double panelY = (monitor->m_size.y - panelH) * 0.5;
+        m_panelBox = CBox{{panelX, panelY}, {panelW, panelH}};
         for (int i = 0; i < count; ++i) {
             const double slotX = panelX + padding + i * (slotW + gap);
             const double slotY = panelY + padding;
             m_entries[sc<size_t>(i)].hitBox = CBox{{slotX, slotY}, {slotW, slotH}};
         }
 
-        Render::IHyprRenderer::currentPass(g_pHyprRenderer->context()).removeAllOfType("CAltTabOverlayPassElement");
-        Render::IHyprRenderer::currentPass(g_pHyprRenderer->context()).add(makeUnique<CAltTabOverlayPassElement>());
+        auto& pass = Render::IHyprRenderer::currentPass(ctx);
+        pass.removeAllOfType("CAltTabOverlayPassElement");
+        pass.add(makeUnique<CAltTabOverlayPassElement>());
     }
 }
 
@@ -356,10 +427,17 @@ std::vector<UP<IPassElement>> CAltTabOverlayPassElement::draw(Render::CRenderCon
         return {};
 
     // Pass elements are drawn in framebuffer/pixel space (see window render: box.scale(m_scale)).
-    // LAST_MOMENT often runs after cursor drawing left blending off — without blend a translucent
-    // black rect replaces the FB (looks fully black) instead of darkening it.
-    if (Render::GL::g_pHyprOpenGL)
-        Render::GL::g_pHyprOpenGL->blend(true);
+    // CRectPassElement does not enable blending itself. After opaque windows / HW cursor,
+    // GL_BLEND is often off; a translucent black rect then replaces the FB (full black).
+    // Toggle off→on so setCapStatus cannot early-return on a stale m_capStatus==true.
+    // Draw dim/panel immediately here so blend cannot be lost before deferred children.
+    auto forceBlendOn = [] {
+        if (!g_pHyprRenderer)
+            return;
+        g_pHyprRenderer->blend(false);
+        g_pHyprRenderer->blend(true);
+    };
+    forceBlendOn();
 
     const float s        = std::max(0.01F, sc<float>(mon->m_scale));
     const int   iconSize = AltTab::Config::iconSize();
@@ -375,6 +453,7 @@ std::vector<UP<IPassElement>> CAltTabOverlayPassElement::draw(Render::CRenderCon
     const Vector2D monPx  = mon->m_transformedSize;
     const double   panelX = (mon->m_size.x - panelW) * 0.5;
     const double   panelY = (mon->m_size.y - panelH) * 0.5;
+    const CRegion& damage = ctx.m_data.damage;
 
     auto pxBox = [s](double x, double y, double w, double h) {
         return CBox{{x * s, y * s}, {w * s, h * s}}.round();
@@ -392,7 +471,8 @@ std::vector<UP<IPassElement>> CAltTabOverlayPassElement::draw(Render::CRenderCon
             dim.xray  = false;
             dim.blurA = std::clamp(AltTab::Config::dimBlurA(), 0.F, 1.F);
         }
-        out.emplace_back(makeUnique<CRectPassElement>(dim));
+        forceBlendOn();
+        g_pHyprRenderer->draw(ctx, dim, damage);
     }
 
     {
@@ -405,8 +485,11 @@ std::vector<UP<IPassElement>> CAltTabOverlayPassElement::draw(Render::CRenderCon
             panel.xray  = false;
             panel.blurA = std::clamp(AltTab::Config::panelBlurA(), 0.F, 1.F);
         }
-        out.emplace_back(makeUnique<CRectPassElement>(panel));
+        forceBlendOn();
+        g_pHyprRenderer->draw(ctx, panel, damage);
     }
+
+    forceBlendOn();
 
     for (int i = 0; i < count; ++i) {
         const auto& entry = entries[sc<size_t>(i)];
@@ -457,18 +540,18 @@ std::vector<UP<IPassElement>> CAltTabOverlayPassElement::draw(Render::CRenderCon
 
         if (titles && entry.titleTex) {
             const double twLogic = std::min(entry.titleTex->m_size.x / s, sc<double>(slotW - 8));
-            const double thLogic = entry.titleTex->m_size.y / s;
             const double tx      = slotL.x + (slotW - twLogic) * 0.5;
             const double ty      = slotL.y + 6 + iconSize + 4;
             CTexPassElement::SRenderData data;
             data.tex = entry.titleTex;
-            // text texture is already in pixel size from renderText
-            data.box = CBox{{tx * s, ty * s}, {entry.titleTex->m_size.x, entry.titleTex->m_size.y}};
+            // Texture is scale-correct pixels; snap the dest box so filtering doesn't soften glyphs.
+            data.box = CBox{{tx * s, ty * s}, {entry.titleTex->m_size.x, entry.titleTex->m_size.y}}.round();
             data.a   = active ? 1.F : 0.75F;
             out.emplace_back(makeUnique<CTexPassElement>(std::move(data)));
         }
     }
 
+    AltTab::manager().markOpeningPainted();
     return out;
 }
 
@@ -482,14 +565,17 @@ bool CAltTabOverlayPassElement::needsPrecomputeBlur(Render::CRenderContext&) {
 }
 
 bool CAltTabOverlayPassElement::requiresFullDamage(Render::CRenderContext&) {
-    return true;
+    // While opening, force full pass damage even if the monitor damage ring is empty
+    // (NEEDS_FRAME with empty damage would otherwise skip drawing entirely).
+    return AltTab::manager().needsOpeningFullDamage();
 }
 
 std::optional<CBox> CAltTabOverlayPassElement::boundingBox(Render::CRenderContext&) {
     const auto mon = Desktop::focusState()->monitor();
     if (!mon)
         return std::nullopt;
-    // Damage math scales boundingBox by m_scale — keep logical size here.
+    // Dim covers the monitor — keep full logical BB so underlay damage still composites the overlay.
+    // Damage math scales boundingBox by m_scale.
     return CBox{{}, mon->m_size};
 }
 

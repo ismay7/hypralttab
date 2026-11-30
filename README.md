@@ -49,12 +49,13 @@ end)
 
 hl.bind("ALT + Tab", function()
     hl.plugin.hypralttab.next()
-end, { repeating = true })
+end)
 
 hl.bind("ALT + SHIFT + Tab", function()
     hl.plugin.hypralttab.prev()
-end, { repeating = true })
+end)
 ```
+
 
 Lua helpers: `hl.plugin.hypralttab.next|prev|commit|cancel|toggle|open|selected|is_open`.
 
