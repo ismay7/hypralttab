@@ -73,10 +73,31 @@ While the overlay is open the plugin itself: **Alt release** or **click** → co
 | `gap` | `16` | Gap between entries |
 | `title_max_width` | `120` | Ellipsis width |
 | `dim` | `true` | Dim behind panel |
-| `dim_amount` | `0.45` | Dim opacity |
+| `dim_amount` | `0.45` | Dim opacity (0–1) |
+| `dim_blur` | `false` | Live-blur desktop under dim |
+| `dim_blur_a` | `1.0` | Dim blur strength (`blurA`) |
+| `panel_color` | `0xCC1E1E2E` | Panel background (ARGB) |
+| `panel_opacity` | `1.0` | Multiplier on `panel_color` alpha |
+| `panel_blur` | `false` | Live-blur desktop under panel |
+| `panel_blur_a` | `1.0` | Panel blur strength (`blurA`) |
 | `active_border` / `inactive_border` | … | ARGB colours |
-| `panel_color` / `title_color` | … | ARGB colours |
+| `title_color` | … | ARGB colour |
 | `icon_theme` | `""` | Theme before `hicolor` |
+
+Example:
+
+```lua
+hl.config({
+  plugin = {
+    hypralttab = {
+      dim_amount = 0.35,
+      dim_blur = true,
+      panel_opacity = 0.85,
+      panel_blur = true,
+    },
+  },
+})
+```
 
 ## License
 

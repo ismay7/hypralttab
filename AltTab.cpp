@@ -387,6 +387,11 @@ std::vector<UP<IPassElement>> CAltTabOverlayPassElement::draw(Render::CRenderCon
         CRectPassElement::SRectData dim;
         dim.box   = CBox{{0, 0}, monPx};
         dim.color = Colors::BLACK.modifyA(std::clamp(AltTab::Config::dimAmount(), 0.F, 1.F));
+        if (AltTab::Config::dimBlur()) {
+            dim.blur  = true;
+            dim.xray  = false;
+            dim.blurA = std::clamp(AltTab::Config::dimBlurA(), 0.F, 1.F);
+        }
         out.emplace_back(makeUnique<CRectPassElement>(dim));
     }
 
@@ -395,6 +400,11 @@ std::vector<UP<IPassElement>> CAltTabOverlayPassElement::draw(Render::CRenderCon
         panel.box   = pxBox(panelX, panelY, panelW, panelH);
         panel.color = AltTab::Config::panelColor();
         panel.round = std::max(1, sc<int>(std::lround(16 * s)));
+        if (AltTab::Config::panelBlur()) {
+            panel.blur  = true;
+            panel.xray  = false;
+            panel.blurA = std::clamp(AltTab::Config::panelBlurA(), 0.F, 1.F);
+        }
         out.emplace_back(makeUnique<CRectPassElement>(panel));
     }
 
@@ -463,7 +473,8 @@ std::vector<UP<IPassElement>> CAltTabOverlayPassElement::draw(Render::CRenderCon
 }
 
 bool CAltTabOverlayPassElement::needsLiveBlur(Render::CRenderContext&) {
-    return false;
+    // Children from drawCustom are not scanned by the pass; advertise blur here so damage expands.
+    return (AltTab::Config::dim() && AltTab::Config::dimBlur()) || AltTab::Config::panelBlur();
 }
 
 bool CAltTabOverlayPassElement::needsPrecomputeBlur(Render::CRenderContext&) {

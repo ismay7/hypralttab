@@ -15,14 +15,19 @@ namespace AltTab::Config {
     bool        showPreviews(); // reserved; MVP no-op
     bool        ignoreSpecial();
     bool        dim();
+    bool        dimBlur();
+    bool        panelBlur();
     int         iconSize();
     int         padding();
     int         gap();
     int         titleMaxWidth();
     float       dimAmount();
+    float       dimBlurA();
+    float       panelOpacity();
+    float       panelBlurA();
     CHyprColor  activeBorder();
     CHyprColor  inactiveBorder();
-    CHyprColor  panelColor();
+    CHyprColor  panelColor(); // RGB from config; alpha already multiplied by panel_opacity
     CHyprColor  titleColor();
     std::string iconTheme();
 }
