@@ -3,7 +3,7 @@ name = "hypralttab"
 authors = ["maxg"]
 # commit_pins: [hyprland_git_commit, plugin_git_commit]
 commit_pins = [
-    ["11cbc6c577b84ffb1edf4df3fc5b6128c3ae6947", "f2a544d53f0362de7c588b4fcd17a66d680ded53"], # 0.57.2
+    ["11cbc6c577b84ffb1edf4df3fc5b6128c3ae6947", "2c8e1eff3b4301eb3fb96f21ce728fa6ed0ecd9d"], # 0.57.2
 ]
 
 [hypralttab]
