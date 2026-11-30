@@ -57,8 +57,8 @@ namespace AltTab::Config {
                  g_dimAmount, g_activeBorder, g_inactiveBorder, g_panelColor, g_titleColor, g_iconTheme}) {
             HyprlandAPI::addConfigValueV2(PHANDLE, value);
         }
-
-        HyprlandAPI::reloadConfig();
+        // Do not call reloadConfig() here: loading the plugin via hyprctl while holding the
+        // IPC lock can deadlock. hyprpm reload / hyprctl reload after enable is enough.
     }
 
     bool        showIcons() { return g_showIcons && g_showIcons->value(); }

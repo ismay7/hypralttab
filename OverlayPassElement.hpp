@@ -10,6 +10,7 @@ class CAltTabOverlayPassElement : public IPassElement {
     virtual std::vector<UP<IPassElement>> draw(Render::CRenderContext& ctx) override;
     virtual bool                          needsLiveBlur(Render::CRenderContext& ctx) override;
     virtual bool                          needsPrecomputeBlur(Render::CRenderContext& ctx) override;
+    virtual bool                          requiresFullDamage(Render::CRenderContext& ctx) override;
     virtual std::optional<CBox>           boundingBox(Render::CRenderContext& ctx) override;
     virtual CRegion                       opaqueRegion(Render::CRenderContext& ctx) override;
 

@@ -125,7 +125,7 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
 
     auto precommit = makeShared<Event::CEventBus::CCustomEvent>(
         "hypralttabprecommit", std::vector<Event::CEventBus::CCustomEvent::eType>{Event::CEventBus::CCustomEvent::TYPE_INT});
-    HyprlandAPI::addEvent(handle, precommit);
+    (void)HyprlandAPI::addEvent(handle, precommit);
     AltTab::manager().setPrecommitEvent(precommit);
 
     HyprlandAPI::addDispatcherV2(handle, "hypralttab", onDispatcher);
