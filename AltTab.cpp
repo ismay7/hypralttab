@@ -13,6 +13,7 @@
 #include <hyprland/src/event/EventBus.hpp>
 #include <hyprland/src/managers/input/InputManager.hpp>
 #include <hyprland/src/output/Monitor.hpp>
+#include <hyprland/src/render/OpenGL.hpp>
 #include <hyprland/src/render/Renderer.hpp>
 #include <hyprland/src/render/pass/BorderPassElement.hpp>
 #include <hyprland/src/render/pass/RectPassElement.hpp>
@@ -355,6 +356,11 @@ std::vector<UP<IPassElement>> CAltTabOverlayPassElement::draw(Render::CRenderCon
         return {};
 
     // Pass elements are drawn in framebuffer/pixel space (see window render: box.scale(m_scale)).
+    // LAST_MOMENT often runs after cursor drawing left blending off — without blend a translucent
+    // black rect replaces the FB (looks fully black) instead of darkening it.
+    if (Render::GL::g_pHyprOpenGL)
+        Render::GL::g_pHyprOpenGL->blend(true);
+
     const float s        = std::max(0.01F, sc<float>(mon->m_scale));
     const int   iconSize = AltTab::Config::iconSize();
     const int   padding  = AltTab::Config::padding();
@@ -380,7 +386,7 @@ std::vector<UP<IPassElement>> CAltTabOverlayPassElement::draw(Render::CRenderCon
     if (AltTab::Config::dim()) {
         CRectPassElement::SRectData dim;
         dim.box   = CBox{{0, 0}, monPx};
-        dim.color = CHyprColor{0.F, 0.F, 0.F, AltTab::Config::dimAmount()};
+        dim.color = Colors::BLACK.modifyA(std::clamp(AltTab::Config::dimAmount(), 0.F, 1.F));
         out.emplace_back(makeUnique<CRectPassElement>(dim));
     }
 
