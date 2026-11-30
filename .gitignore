@@ -1,0 +1,8 @@
+*.so
+*.o
+.build/
+build/
+.cache/
+*.user
+.idea/
+.vscode/
