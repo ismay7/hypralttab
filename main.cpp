@@ -83,6 +83,32 @@ namespace {
         lua_pushboolean(L, AltTab::manager().isOpen());
         return 1;
     }
+
+    int dispatchLua(lua_State* L, const char* arg) {
+        const auto result = onDispatcher(arg);
+        if (!result.success)
+            return luaL_error(L, "hypralttab: %s", result.error.c_str());
+        return 0;
+    }
+
+    int nextLua(lua_State* L) {
+        return dispatchLua(L, "next");
+    }
+    int prevLua(lua_State* L) {
+        return dispatchLua(L, "prev");
+    }
+    int commitLua(lua_State* L) {
+        return dispatchLua(L, "commit");
+    }
+    int cancelLua(lua_State* L) {
+        return dispatchLua(L, "cancel");
+    }
+    int toggleLua(lua_State* L) {
+        return dispatchLua(L, "toggle");
+    }
+    int openLua(lua_State* L) {
+        return dispatchLua(L, "open");
+    }
 }
 
 APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
@@ -105,6 +131,12 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
     HyprlandAPI::addDispatcherV2(handle, "hypralttab", onDispatcher);
     HyprlandAPI::addLuaFunction(handle, "hypralttab", "selected", selectedLua);
     HyprlandAPI::addLuaFunction(handle, "hypralttab", "is_open", isOpenLua);
+    HyprlandAPI::addLuaFunction(handle, "hypralttab", "next", nextLua);
+    HyprlandAPI::addLuaFunction(handle, "hypralttab", "prev", prevLua);
+    HyprlandAPI::addLuaFunction(handle, "hypralttab", "commit", commitLua);
+    HyprlandAPI::addLuaFunction(handle, "hypralttab", "cancel", cancelLua);
+    HyprlandAPI::addLuaFunction(handle, "hypralttab", "toggle", toggleLua);
+    HyprlandAPI::addLuaFunction(handle, "hypralttab", "open", openLua);
 
     g_selectedCmd = HyprlandAPI::registerHyprCtlCommand(handle, IPC::Socket1::SCommand{
         .name    = "hypralttabselected",

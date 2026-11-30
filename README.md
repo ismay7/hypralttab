@@ -48,13 +48,15 @@ hl.on("hypralttabprecommit", function(workspaceId)
 end)
 
 hl.bind("ALT + Tab", function()
-    hl.dispatch("hypralttab next")
+    hl.plugin.hypralttab.next()
 end, { repeating = true })
 
 hl.bind("ALT + SHIFT + Tab", function()
-    hl.dispatch("hypralttab prev")
+    hl.plugin.hypralttab.prev()
 end, { repeating = true })
 ```
+
+Lua helpers: `hl.plugin.hypralttab.next|prev|commit|cancel|toggle|open|selected|is_open`.
 
 While the overlay is open the plugin itself: **Alt release** or **click** → commit, **Escape** → cancel, **hover** → select.
 
