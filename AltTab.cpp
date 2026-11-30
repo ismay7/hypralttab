@@ -20,6 +20,7 @@
 #include <hyprland/src/workspace/HLWorkspace.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <format>
 #include <linux/input-event-codes.h>
 
@@ -315,7 +316,7 @@ namespace AltTab {
 
         ensureIconsAndTitles();
 
-        // Precompute hit boxes (monitor-local) so input and draw share the same layout.
+        // Hit boxes in layout (logical) coords — cursor is logical. Drawing scales by m_scale.
         const int  iconSize = Config::iconSize();
         const int  padding  = Config::padding();
         const int  gap      = Config::gap();
@@ -353,6 +354,8 @@ std::vector<UP<IPassElement>> CAltTabOverlayPassElement::draw(Render::CRenderCon
     if (entries.empty())
         return {};
 
+    // Pass elements are drawn in framebuffer/pixel space (see window render: box.scale(m_scale)).
+    const float s        = std::max(0.01F, sc<float>(mon->m_scale));
     const int   iconSize = AltTab::Config::iconSize();
     const int   padding  = AltTab::Config::padding();
     const int   gap      = AltTab::Config::gap();
@@ -363,40 +366,46 @@ std::vector<UP<IPassElement>> CAltTabOverlayPassElement::draw(Render::CRenderCon
     const int   panelW   = padding * 2 + count * slotW + std::max(0, count - 1) * gap;
     const int   panelH   = padding * 2 + (iconSize + (titles ? 26 : 0) + 12);
 
-    const Vector2D monSize = mon->m_size;
-    const double   panelX  = (monSize.x - panelW) * 0.5;
-    const double   panelY  = (monSize.y - panelH) * 0.5;
+    const Vector2D monPx  = mon->m_transformedSize;
+    const double   panelX = (mon->m_size.x - panelW) * 0.5;
+    const double   panelY = (mon->m_size.y - panelH) * 0.5;
+
+    auto pxBox = [s](double x, double y, double w, double h) {
+        return CBox{{x * s, y * s}, {w * s, h * s}}.round();
+    };
 
     std::vector<UP<IPassElement>> out;
     out.reserve(sc<size_t>(4 + count * 4));
 
     if (AltTab::Config::dim()) {
         CRectPassElement::SRectData dim;
-        dim.box   = CBox{{0, 0}, monSize};
+        dim.box   = CBox{{0, 0}, monPx};
         dim.color = CHyprColor{0.F, 0.F, 0.F, AltTab::Config::dimAmount()};
         out.emplace_back(makeUnique<CRectPassElement>(dim));
     }
 
     {
         CRectPassElement::SRectData panel;
-        panel.box   = CBox{{panelX, panelY}, {panelW, panelH}};
+        panel.box   = pxBox(panelX, panelY, panelW, panelH);
         panel.color = AltTab::Config::panelColor();
-        panel.round = 16;
+        panel.round = std::max(1, sc<int>(std::lround(16 * s)));
         out.emplace_back(makeUnique<CRectPassElement>(panel));
     }
 
     for (int i = 0; i < count; ++i) {
-        const auto& entry  = entries[sc<size_t>(i)];
-        const CBox  slot   = entry.hitBox.width > 0 ? entry.hitBox : CBox{{panelX + padding + i * (slotW + gap), panelY + padding}, {slotW, panelH - 2 * padding}};
-        const double slotX = slot.x;
-        const double slotY = slot.y;
-        const bool   active = sc<size_t>(i) == mgr.selectedIndex();
+        const auto& entry = entries[sc<size_t>(i)];
+        const CBox  slotL = entry.hitBox.width > 0 ? entry.hitBox :
+                                                       CBox{Vector2D{panelX + padding + i * (slotW + gap), panelY + padding},
+                                                            Vector2D{sc<double>(slotW), sc<double>(panelH) - 2.0 * padding}};
+        const CBox  slot  = pxBox(slotL.x, slotL.y, slotL.w, slotL.h);
+        const bool  active = sc<size_t>(i) == mgr.selectedIndex();
+        const int   round  = std::max(1, sc<int>(std::lround(12 * s)));
 
         {
             CRectPassElement::SRectData plate;
             plate.box   = slot;
             plate.color = active ? CHyprColor{1.F, 1.F, 1.F, 0.12F} : CHyprColor{1.F, 1.F, 1.F, 0.04F};
-            plate.round = 12;
+            plate.round = round;
             out.emplace_back(makeUnique<CRectPassElement>(plate));
         }
 
@@ -407,33 +416,38 @@ std::vector<UP<IPassElement>> CAltTabOverlayPassElement::draw(Render::CRenderCon
             out.emplace_back(makeUnique<CBorderPassElement>(CBorderPassElement::SBorderData{
                 .box        = slot,
                 .grad1      = gradient,
-                .round      = 12,
-                .borderSize = active ? 2 : 1,
+                .round      = round,
+                .borderSize = std::max(1, sc<int>(std::lround((active ? 2 : 1) * s))),
             }));
         }
 
         if (icons) {
+            const double ix = slotL.x + (slotW - iconSize) * 0.5;
+            const double iy = slotL.y + 6;
             if (entry.icon) {
                 CTexPassElement::SRenderData data;
                 data.tex = entry.icon;
-                data.box = CBox{{slotX + (slotW - iconSize) * 0.5, slotY + 6}, {iconSize, iconSize}};
+                data.box = pxBox(ix, iy, iconSize, iconSize);
                 data.a   = 1.F;
                 out.emplace_back(makeUnique<CTexPassElement>(std::move(data)));
             } else {
                 CRectPassElement::SRectData ph;
-                ph.box   = CBox{{slotX + (slotW - iconSize) * 0.5, slotY + 6}, {iconSize, iconSize}};
+                ph.box   = pxBox(ix, iy, iconSize, iconSize);
                 ph.color = CHyprColor{1.F, 1.F, 1.F, 0.2F};
-                ph.round = 8;
+                ph.round = std::max(1, sc<int>(std::lround(8 * s)));
                 out.emplace_back(makeUnique<CRectPassElement>(ph));
             }
         }
 
         if (titles && entry.titleTex) {
-            const double tw = std::min(entry.titleTex->m_size.x, sc<double>(slotW - 8));
-            const double th = entry.titleTex->m_size.y;
+            const double twLogic = std::min(entry.titleTex->m_size.x / s, sc<double>(slotW - 8));
+            const double thLogic = entry.titleTex->m_size.y / s;
+            const double tx      = slotL.x + (slotW - twLogic) * 0.5;
+            const double ty      = slotL.y + 6 + iconSize + 4;
             CTexPassElement::SRenderData data;
             data.tex = entry.titleTex;
-            data.box = CBox{{slotX + (slotW - tw) * 0.5, slotY + 6 + iconSize + 4}, {tw, th}};
+            // text texture is already in pixel size from renderText
+            data.box = CBox{{tx * s, ty * s}, {entry.titleTex->m_size.x, entry.titleTex->m_size.y}};
             data.a   = active ? 1.F : 0.75F;
             out.emplace_back(makeUnique<CTexPassElement>(std::move(data)));
         }
@@ -458,6 +472,7 @@ std::optional<CBox> CAltTabOverlayPassElement::boundingBox(Render::CRenderContex
     const auto mon = Desktop::focusState()->monitor();
     if (!mon)
         return std::nullopt;
+    // Damage math scales boundingBox by m_scale — keep logical size here.
     return CBox{{}, mon->m_size};
 }
 
