@@ -7,14 +7,24 @@ Window previews are reserved in the entry model and config (`show_previews`) but
 ## Requirements
 
 - Hyprland **0.57.2** (commit `11cbc6c…`)
+- Config is **Lua only** (`hyprland.lua`)
 - `hyprpm`, build deps: `hyprland` headers, `pangocairo`, `pixman`, `wayland`, `lua`
 
 ## Install
 
 ```bash
 hyprpm add https://github.com/ismay7/hypralttab
+hyprpm update
 hyprpm enable hypralttab
 hyprpm reload
+```
+
+Load enabled plugins when Hyprland starts (`hyprland.lua`):
+
+```lua
+hl.on("hyprland.start", function()
+    hl.exec_cmd("hyprpm reload")
+end)
 ```
 
 Or from a local clone:
@@ -23,6 +33,36 @@ Or from a local clone:
 hyprpm add /path/to/hypralttab
 hyprpm enable hypralttab
 ```
+
+### Binds (required)
+
+The plugin registers no keybinds. Until you bind something, Alt+Tab does nothing from the keyboard:
+
+```lua
+hl.bind("ALT + Tab", function()
+    if hl.plugin and hl.plugin.hypralttab then
+        hl.plugin.hypralttab.next()
+    end
+end)
+
+hl.bind("ALT + SHIFT + Tab", function()
+    if hl.plugin and hl.plugin.hypralttab then
+        hl.plugin.hypralttab.prev()
+    end
+end)
+```
+
+While the overlay is open the plugin itself: **Alt release** or **click** → commit, **Escape** → cancel, **hover** → select.
+
+### Optional: starter module
+
+For plugin options, safe binds, and an optional [Grid Overview](https://github.com/ismay7/hyprland-grid-overview) precommit hook (workspace slides), copy [examples/hypralttab.lua](examples/hypralttab.lua) to `~/.config/hypr/hypralttab.lua` and require it from `hyprland.lua`:
+
+```lua
+require("hypralttab")
+```
+
+Tweak the `settings` table in that file. Plugin keys are applied only once `hl.plugin.hypralttab` exists (same pattern as the gridoverview starter).
 
 ## Dispatchers
 
@@ -37,29 +77,21 @@ hyprpm enable hypralttab
 
 Query selection: `hyprctl -j hypralttabselected` or Lua `hl.plugin.hypralttab.selected()`.
 
-## Example binds (Lua)
+Lua helpers: `hl.plugin.hypralttab.next|prev|commit|cancel|toggle|open|selected|is_open`.
+
+### Grid Overview (optional)
+
+Before focus, the plugin emits `hypralttabprecommit` with the target workspace id. The starter module wires that to `GridOverview.prepareSlideTo` when gridoverview is loaded:
 
 ```lua
--- Grid-aware workspace slide before the plugin focuses (optional)
 hl.on("hypralttabprecommit", function(workspaceId)
     if GridOverview and GridOverview.prepareSlideTo and workspaceId then
         GridOverview.prepareSlideTo(workspaceId)
     end
 end)
-
-hl.bind("ALT + Tab", function()
-    hl.plugin.hypralttab.next()
-end)
-
-hl.bind("ALT + SHIFT + Tab", function()
-    hl.plugin.hypralttab.prev()
-end)
 ```
 
-
-Lua helpers: `hl.plugin.hypralttab.next|prev|commit|cancel|toggle|open|selected|is_open`.
-
-While the overlay is open the plugin itself: **Alt release** or **click** → commit, **Escape** → cancel, **hover** → select.
+(`hl.on` only accepts the event after the plugin is loaded — the starter retries on start / reload.)
 
 ## Config (`plugin:hypralttab`)
 
@@ -85,19 +117,20 @@ While the overlay is open the plugin itself: **Alt release** or **click** → co
 | `title_color` | … | ARGB colour |
 | `icon_theme` | `""` | Theme before `hicolor` |
 
-Example:
+Example (inline, if you skip the starter module):
 
 ```lua
-hl.config({
-  plugin = {
-    hypralttab = {
-      dim_amount = 0.35,
-      dim_blur = true,
-      panel_opacity = 0.85,
-      panel_blur = true,
+if hl.plugin and hl.plugin.hypralttab then
+  hl.config({
+    plugin = {
+      hypralttab = {
+        dim_amount = 0.35,
+        panel_opacity = 0.70,
+        panel_blur = true,
+      },
     },
-  },
-})
+  })
+end
 ```
 
 ## License
